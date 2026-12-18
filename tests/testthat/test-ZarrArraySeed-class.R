@@ -1,3 +1,14 @@
+.starts_with_any <- function(x, prefixes)
+{
+    stopifnot(is.character(x), is.character(prefixes))
+    ## Logical matrix with 'length(x)' rows and 'length(prefixes)' columns.
+    m <- vapply(prefixes,
+        function(prefix) startsWith(x, prefix),
+        logical(length(x)),
+        USE.NAMES=FALSE
+    )
+    rowSums(m) != 0L
+}
 
 test_that("ZarrArraySeed()", {
     zarr_path <- system.file(package="Rarr", "extdata",
@@ -19,21 +30,17 @@ test_that("ZarrArraySeed()", {
     ## --- ZarrArraySeed() works on (most) Zarr examples in Rarr ---
 
     zarr_examples <- system.file(package="Rarr", "extdata", "zarr_examples")
-    dirs <- list.dirs(zarr_examples, recursive=FALSE)
-    dirs <- dirs[!(basename(dirs) %in% c("metadata", "structured"))]
-    ## Some example datasets from Rarr might not be supported in ZarrArray yet.
-    EXCLUDE_LIST <- NULL
-    for (dir in dirs) {
-        zarr_paths <- list.dirs(dir, recursive=FALSE)
-        zarr_paths <- zarr_paths[!(basename(zarr_paths) %in% EXCLUDE_LIST)]
-        for (zarr_path in zarr_paths) {
-            seed <- ZarrArraySeed(zarr_path)
-            expect_true(is(seed, "ZarrArraySeed"))
-            path(seed)
-            dim(seed)
-            type(seed)
-            chunkdim(seed)
-        }
+    zarr_paths <- grep("\\.zarr$", list.dirs(zarr_examples), value=TRUE)
+    EXCLUDE_DIRS <- c("metadata", "structured")
+    prefixes <- file.path(zarr_examples, EXCLUDE_DIRS)
+    zarr_paths <- zarr_paths[!.starts_with_any(zarr_paths, prefixes)]
+    for (zarr_path in zarr_paths) {
+        seed <- ZarrArraySeed(zarr_path)
+        expect_true(is(seed, "ZarrArraySeed"))
+        path(seed)
+        dim(seed)
+        type(seed)
+        chunkdim(seed)
     }
 })
 

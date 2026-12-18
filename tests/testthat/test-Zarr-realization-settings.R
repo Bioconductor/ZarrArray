@@ -68,10 +68,7 @@ test_that("get/set_Zarr_realization_dump_dir()", {
         normalizePath(get_Zarr_realization_dump_dir()),
         normalizePath(dir1)
     )
-    expect_identical(
-        normalizePath(prev_dir),
-        normalizePath(dir0)
-    )
+    expect_identical(prev_dir, dir0)
 
     prev_dir <- set_Zarr_realization_dump_dir()  # reset to default
     expect_identical(get_Zarr_realization_dump_dir(), dir0)

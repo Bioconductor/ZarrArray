@@ -25,22 +25,6 @@ get_zarr_format <- function(zarr_path, s3_client=NULL)
 
 
 ### - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-### zarrtype2Rtype()
-###
-
-zarrtype2Rtype <- function(base_type)
-{
-    stopifnot(isSingleString(base_type))
-    switch(base_type, bool="logical",
-                      int=, uint="integer",
-                      float=, bfloat="double",
-                      #complex="complex",
-                      string=, unicode="character",
-                      stop(wmsg("unrecognized Zarr base type: ", base_type)))
-}
-
-
-### - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 ### compute_max_string_size()
 ###
 

@@ -79,7 +79,7 @@ setMethod("show", "ZarrArraySeed",
 .extract_Rtype_from_metadata <- function(metadata)
 {
     stopifnot(is.list(metadata), !is.null(names(metadata)))
-    zarrtype2Rtype(metadata$datatype$base_type)
+    Rarr:::.mode_from_datatype(metadata$data_type)
 }
 
 .extract_chunkdim_from_metadata <- function(metadata)
