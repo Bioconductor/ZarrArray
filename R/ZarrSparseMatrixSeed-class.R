@@ -191,7 +191,7 @@ read_zarr_sparse_component <- function(zarr_store, group, name,
         stop(wmsg("Group \"", group, "\" in Zarr store \"", zarr_store, "\" ",
                   "contains no 'shape' dataset. As a consequence, the ",
                   "dimensions of the sparse matrix can't be determined."))
-    rev(unlist(shape, use.names=FALSE))
+    unlist(shape, use.names=FALSE)
 }
 
 .read_zarr_sparse_layout <- function(zarr_store, group)
@@ -326,8 +326,9 @@ read_zarr_sparse_component <- function(zarr_store, group, name,
 {
     if (is.null(sparse.layout)) {
         sparse_layout <- .read_zarr_sparse_layout(zarr_store, group)
-        ## Layout in R will be transposed w.r.t. layout used in Zarr store.
-        ans <- switch(sparse_layout, tenx=, csr="CSC", csc="CSR",
+        ## Unlike what we do in HDF5Array:::.get_sparse_matrix_layout(), we
+        ## keep the "native" Zarr layout i.e. we do NOT transpose it.
+        ans <- switch(sparse_layout, tenx=, csr="CSR", csc="CSC",
                       stop(wmsg("unsupported 'sparse_layout': ",
                                 sparse_layout)))
         return(ans)
@@ -358,12 +359,6 @@ ZarrSparseMatrixSeed <- function(zarr_store, group="/", subdata=NULL,
     dim <- .get_sparse_matrix_dim(zarr_store, group, dim=dim)
 
     ## Get sparse layout to use ("CSC" or "CSR").
-    ## For consistency with H5SparseMatrixSeed, we flip the notions of rows
-    ## and columns w.r.t. to the AnnData convention. So:
-    ## - "compressed sparse row" in the AnnData-style Zarr store
-    ##   becomes "compressed sparse column" at the R level,
-    ## - "compressed sparse column" in the AnnData-style Zarr store
-    ##   becomes "compressed sparse row" at the R level.
     layout <- .get_sparse_matrix_layout(zarr_store, group,
                                         sparse.layout=sparse.layout)
     if (layout == "CSC") {

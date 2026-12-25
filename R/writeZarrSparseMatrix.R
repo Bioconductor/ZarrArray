@@ -4,17 +4,19 @@
 ###
 
 
-.SUPPORTED_SPARSE_LAYOUTS <- c("tenx", "csc", "csr")
+.SUPPORTED_SPARSE_LAYOUTS <- c("tenx", "csr", "csc")
 
-.normarg_sparse.layout <- function(sparse.layout="tenx")
+.normarg_sparse.layout <- function(sparse.layout="auto")
 {
     if (!isSingleString(sparse.layout))
         stop(wmsg("'sparse.layout' must be a single string"))
+    if (sparse.layout == "auto")
+        return(get_Zarr_realization_auto_layout())
     m <- pmatch(tolower(sparse.layout), .SUPPORTED_SPARSE_LAYOUTS)
     if (is.na(m)) {
         in1string <- paste0("\"", .SUPPORTED_SPARSE_LAYOUTS, "\"",
                             collapse=", ")
-        stop(wmsg("'sparse.layout' should be one of ", in1string))
+        stop(wmsg("'sparse.layout' must be one of ", in1string))
     }
     .SUPPORTED_SPARSE_LAYOUTS[[m]]
 }
@@ -38,8 +40,10 @@ setClass("ZarrSparseMatrixRealizationSink",
 
         ## Other slots.
         zarr_store="character",  # Single string.
-        group="character"        # Name of the group in the HDF5 file
+        group="character",       # Name of the group in the HDF5 file
                                  # where to write the data.
+        layout="character"       # One of the supported sparse layouts (see
+                                 # '.SUPPORTED_SPARSE_LAYOUTS' above).
     ),
     prototype(
         dimnames=list(NULL, NULL),
@@ -100,11 +104,7 @@ ZarrSparseMatrixRealizationSink <-
     if (startsWith(group, "/"))
         group <- substr(group, 2L, nchar(group))
 
-    if (isSingleString(sparse.layout) && sparse.layout == "auto") {
-        sparse.layout <- get_Zarr_realization_auto_layout()
-    } else {
-        sparse.layout <- .normarg_sparse.layout(sparse.layout)
-    }
+    sparse.layout <- .normarg_sparse.layout(sparse.layout)
 
     if (isSingleString(zarr_version) && zarr_version == "auto")
         zarr_version <- get_Zarr_realization_auto_version()
@@ -112,9 +112,19 @@ ZarrSparseMatrixRealizationSink <-
     Rarr::write_zarr_group(zarr_store, group, zarr_version=zarr_version)
     group_path <- file.path(zarr_store, group)
 
-    shape_path <- file.path(group_path, "shape")
-    Rarr::write_zarr_array(array(dim), shape_path, chunk_dim=length(dim),
-                           zarr_version=zarr_version)
+    if (sparse.layout == "tenx") {
+        shape_path <- file.path(group_path, "shape")
+        Rarr::write_zarr_array(array(dim), shape_path, chunk_dim=length(dim),
+                               zarr_version=zarr_version)
+    } else if (sparse.layout %in% c("csr", "csc")) {
+        zattrs <- list('shape'=as.list(dim),
+                       'encoding-type'=paste0(sparse.layout, "_matrix"),
+                       'encoding-version'="0.1.0")
+        Rarr::write_zarr_attributes(group_path, new.zattrs=zattrs,
+                                    zarr_version=zarr_version)
+    } else {
+        stop(wmsg("invalid 'sparse.layout': ", sparse.layout))
+    }
 
     data_path <- file.path(group_path, "data")
     create_empty_zarr_array2(data_path, dim=0L, chunkdim=25000000L,
@@ -125,18 +135,22 @@ ZarrSparseMatrixRealizationSink <-
                              type="integer", zarr_version=zarr_version)
 
     indptr_path <- file.path(group_path, "indptr")
-    indptr_len <- max(dim[[2L]], 1L)
+    if (sparse.layout == "csc")
+        chunk_len <- max(dim[[2L]], 1L)
+    else
+        chunk_len <- max(dim[[1L]], 1L)  # tenx layout implies CSR
     ## Rarr::create_empty_zarr_array() will emit a "Chunk dimensions are
     ## larger than array dimensions" warning (doesn't happen when 'dim' is 0).
     suppressWarnings(
-        create_empty_zarr_array2(indptr_path, dim=1L, chunkdim=indptr_len,
+        create_empty_zarr_array2(indptr_path, dim=1L,
+                                 chunkdim=chunk_len,
                                  type="double", fill_value=0,
                                  zarr_version=zarr_version)
     )
 
     new2("ZarrSparseMatrixRealizationSink",
          dim=dim, dimnames=dimnames, type=type,
-         zarr_store=zarr_store, group=paste0("/", group))
+         zarr_store=zarr_store, group=paste0("/", group), layout=sparse.layout)
 }
 
 ### Defining this method will force writeZarrSparseMatrix() (thru
@@ -144,7 +158,13 @@ ZarrSparseMatrixRealizationSink <-
 ### span full columns which is a requirement of the write_block()
 ### method for ZarrSparseMatrixRealizationSink objects. See below.
 setMethod("chunkdim", "ZarrSparseMatrixRealizationSink",
-    function(x) c(nrow(x), min(ncol(x), 1L))
+    function(x)
+    {
+        if (x@layout == "csc")
+            c(nrow(x), min(ncol(x), 1L))
+        else
+            c(min(nrow(x), 1L), ncol(x))
+    }
 )
 
 
@@ -154,19 +174,25 @@ setMethod("chunkdim", "ZarrSparseMatrixRealizationSink",
 ### Taken and slightly adapted from HDF5Array/R/writeTENxMatrix.R
 ###
 
-### The current length of 'indptr' is the "current 1-based column index"
-### i.e. the nb of columns written so far + 1.
-.get_current_col_idx <- function(zarr_store, group)
+.get_indptr_length <- function(zarr_store, group)
 {
     zarrlength(zarr_store, file.path(group, "indptr"))
 }
 
 .check_viewport <- function(viewport, sink)
 {
-    S4Arrays:::stop_if_viewport_on_2D_sink_is_not_full_height(sink, viewport)
-    current_col_idx <- .get_current_col_idx(sink@zarr_store, sink@group)
-    S4Arrays:::stop_if_viewport_on_2D_sink_is_not_adj_to_prev(sink, viewport,
-                                                              current_col_idx)
+    byrow <- sink@layout != "csc"
+    if (byrow)
+        fun <- S4Arrays:::stop_if_2D_viewport_not_full_width
+    else
+        fun <- S4Arrays:::stop_if_2D_viewport_not_full_height
+    fun(sink, viewport)
+    ## The current length of 'indptr' is the nb of cols (or rows) written
+    ## so far + 1.
+    indptr_len <- .get_indptr_length(sink@zarr_store, sink@group)
+    S4Arrays:::stop_if_2D_viewport_not_adjacent_to_previous(sink, viewport,
+                                                            indptr_len,
+                                                            byrow=byrow)
 }
 
 .append_data <- function(group_path, data)
@@ -175,10 +201,10 @@ setMethod("chunkdim", "ZarrSparseMatrixRealizationSink",
     append_zarr_array(data_path, data)
 }
 
-.append_row_indices <- function(group_path, row_indices)
+.append_indices <- function(group_path, indices)
 {
     indices_path <- file.path(group_path, "indices")
-    append_zarr_array(indices_path, row_indices)
+    append_zarr_array(indices_path, indices)
 }
 
 ### Returns the last value in the updated "indptr" dataset.
@@ -201,6 +227,21 @@ setMethod("write_block", "ZarrSparseMatrixRealizationSink",
         nzdata <- nzvals(block)
         Mindex <- nzwhich(block, arr.ind=TRUE)
 
+        if (sink@layout == "csc") {
+            indices1 <- Mindex[ , 1L]  # 1-based row indices
+            partitioning <- PartitioningByEnd(Mindex[ , 2L], NG=ncol(block))
+        } else {
+            ## 'Mindex' rows are currently ordered first by increasing
+            ## 'Mindex[ , 2]' and then by increasing 'Mindex[ , 1]'. We need
+            ## to switch this i.e. we want the rows to be ordered first by
+            ## increasing 'Mindex[ , 1]' and then by increasing 'Mindex[ , 2]'.
+            oo <- order(Mindex[ , 1L], Mindex[ , 2L])
+            Mindex <- Mindex[oo, , drop=FALSE]
+            nzdata <- nzdata[oo]
+            indices1 <- Mindex[ , 2L]  # 1-based col indices
+            partitioning <- PartitioningByEnd(Mindex[ , 1L], NG=nrow(block))
+        }
+
         ## Append the nonzero data.
         ## Note that .append_data() is based on Rarr::update_zarr_array()
         ## which requires the new data to be of the same type as the
@@ -209,12 +250,11 @@ setMethod("write_block", "ZarrSparseMatrixRealizationSink",
             type(nzdata) <- type(sink)
         new_data_len1 <- .append_data(group_path, nzdata)
 
-        ## Append the 0-based row indices of the nonzero data.
-        new_data_len2 <- .append_row_indices(group_path, Mindex[ , 1L] - 1L)
+        ## Append the 0-based row (or col) indices of the nonzero data.
+        new_data_len2 <- .append_indices(group_path, indices1 - 1L)
         stopifnot(new_data_len2 == new_data_len1)  # sanity check
 
         ## Append the "indptr" values.
-        partitioning <- PartitioningByEnd(Mindex[ , 2L], NG=ncol(block))
         block_indptr <- end(partitioning)  # sorted integer vector
         new_data_len3 <- .append_indptr(group_path, block_indptr)
         stopifnot(new_data_len3 == new_data_len1)  # sanity check
@@ -226,11 +266,13 @@ setMethod("write_block", "ZarrSparseMatrixRealizationSink",
 setMethod("close", "ZarrSparseMatrixRealizationSink",
     function(con)
     {
-        current_col_idx <- .get_current_col_idx(con@zarr_store, con@group)
-        if (current_col_idx <= ncol(con))
+        indptr_len <- .get_indptr_length(con@zarr_store, con@group)
+        expected_indptr_len <- 1L +
+            (if (con@layout == "csc") ncol(con) else nrow(con))
+        if (indptr_len < expected_indptr_len)
             stop(wmsg("cannot close ", class(con), " object before ",
                       "writing all data blocks to it"))
-        stopifnot(current_col_idx == ncol(con) + 1L)  # should never happen
+        stopifnot(indptr_len == expected_indptr_len)  # should never happen
     }
 )
 
@@ -271,12 +313,18 @@ writeZarrSparseMatrix <- function(x, zarr_store="auto", group="auto",
                                      sparse.layout="auto",
                                      zarr_version="auto", verbose=NA)
 {
+    sparse.layout <- .normarg_sparse.layout(sparse.layout)
     verbose <- DelayedArray:::normarg_verbose(verbose)
     sink <- ZarrSparseMatrixRealizationSink(dim(x), dimnames(x), type(x),
                                             zarr_store=zarr_store, group=group,
                                             sparse.layout=sparse.layout,
                                             zarr_version=zarr_version)
-    sink <- BLOCK_write_to_sink(sink, x, verbose=verbose)
+    if (sparse.layout == "csc")
+        block.shape <- "first-dim-grows-first"
+    else
+        block.shape <- "last-dim-grows-first"
+    sink <- BLOCK_write_to_sink(sink, x, block.shape=block.shape,
+                                         verbose=verbose)
     ans <- as(sink, "ZarrSparseMatrix")  # will call close() on 'sink'
     if (verbose)
         message("sparsity: ", round(sparsity(ans), digits=2))

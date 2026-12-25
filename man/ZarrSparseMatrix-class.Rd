@@ -91,12 +91,12 @@ list.files(anndataR_extdata)
 ## The following groups in each of these files represent a sparse matrix
 ## stored in CSR/CSC/Yale format:
 ##   group                      dim  type
-##   /X                    100 x 50  double
-##   /layers/counts        100 x 50  double
-##   /layers/csc_counts    100 x 50  double
+##   /X                    50 x 100  double
+##   /layers/counts        50 x 100  double
+##   /layers/csc_counts    50 x 100  double
 ##   /obsp/connectivities   50 x 50  double
 ##   /obsp/distances        50 x 50  double
-##   /uns/Sparse1D           6 x  1  integer
+##   /uns/Sparse1D            1 x 6  integer
 ## Each of these groups contains a small standardized set of datasets
 ## that achieves efficient representation of the sparse data, and can
 ## therefore be represented as a ZarrSparseMatrix object in R.
@@ -135,19 +135,29 @@ SparseArray(ZSM)        # equivalent to 'as(ZSM, "SparseArray")'
 ## ---------------------------------------------------------------------
 
 ## ZarrSparseMatrix and H5SparseMatrix objects are equivalent in terms
-## of functionality. As a sanity check, we're going to compare the
-## ZarrSparseMatrix objects obtained from example_v3.zarr with the
-## corresponding H5SparseMatrix objects obtained from example.h5ad:
+## of functionality, but with one important difference: the
+## ZarrSparseMatrix() constructor preserves the "native" Zarr layout
+## whereas the H5SparseMatrix() constructor transposes the "native"
+## HDF5 layout:
+ZSM <- ZarrSparseMatrix(zad_store, "/layers/csc_counts")
+dim(ZSM)  # "native" Zarr layout (50 x 100) is preserved
 
 library(HDF5Array)
 h5ad_path <- system.file(package="anndataR", "extdata", "example.h5ad")
+HSM <- H5SparseMatrix(h5ad_path, "/layers/csc_counts")
+dim(HSM)  # "native" HDF5 layout (50 x 100) is transposed
 
+## Sanity check:
+stopifnot(identical(SparseArray(ZSM), SparseArray(t(HSM))))
+
+## More sanity checks:
 groups <- c("/X", "/layers/counts", "/layers/csc_counts",
             "/obsp/connectivities", "/obsp/distances")
 for (group in groups) {
     ZSM <- ZarrSparseMatrix(zad_store, group)
     HSM <- H5SparseMatrix(h5ad_path, group)
-    stopifnot(identical(SparseArray(ZSM), SparseArray(HSM)))
+    stopifnot(identical(dim(ZSM), rev(dim(HSM))),
+              identical(SparseArray(ZSM), SparseArray(t(HSM))))
 }
 }
 \keyword{classes}

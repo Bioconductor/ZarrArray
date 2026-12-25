@@ -117,16 +117,6 @@ ZarrSparseMatrixSeed(zarr_store, group="/", subdata=NULL,
 }
 
 \details{
-  *** Layout in R vs physical layout ***
-
-  CSC_ZarrSparseMatrixSeed and CSR_ZarrSparseMatrixSeed objects
-  transpose the matrix stored in the Zarr store when loading it into R.
-  This means that a CSC_ZarrSparseMatrixSeed object represents a
-  sparse matrix stored physically in the CSR layout (Compressed Sparse Row)
-  at the Zarr level, and a CSR_ZarrSparseMatrixSeed object represents a
-  sparse matrix stored physically in the CSC layout (Compressed Sparse Column)
-  at the Zarr level.
-
   *** Automatic detection of the dimensions and layout ***
 
   The \code{ZarrSparseMatrixSeed()} constructor should be able to
@@ -141,13 +131,10 @@ ZarrSparseMatrixSeed(zarr_store, group="/", subdata=NULL,
     \item \code{dim} must be an integer vector of length 2.
     \item \code{sparse.layout} must be \code{"CSC"} or \code{"CSR"}.
   }
-  Note that both values must describe the dimensions and layout of the
-  R object that will be returned, that is, \emph{after} transposition
-  from the physical layout used at the Zarr level. Also be aware that the
-  supplied values will take precedence over whatever the Zarr group metadata
-  says, which means that bad things will happen if they don't reflect the
-  actual dimensions and layout of the sparse matrix. Use these arguments
-  only if you know what you are doing!
+  Note that the supplied values will take precedence over whatever the
+  Zarr group metadata says, which means that bad things will happen if
+  they don't reflect the actual dimensions and layout of the sparse matrix.
+  Use these arguments only if you know what you are doing!
 
   *** ZarrSparseMatrixSeed object vs ZarrSparseMatrix object ***
 
