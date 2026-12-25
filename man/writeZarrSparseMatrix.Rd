@@ -75,8 +75,8 @@ writeZarrSparseMatrix(x, zarr_store="auto", group="auto",
     information.
   }
   \item{sparse.layout}{
-    \code{"auto"} or the sparse layout to use. Only the \code{"tenx"} layout
-    is supported at the moment.
+    \code{"auto"} or the sparse layout to use. Supported layouts are:
+    \code{"tenx"}, \code{"csr"}, and \code{"csc"}.
 
     If \code{"auto"}, then \code{writeZarrSparseMatrix()} will obtain the
     layout to use by calling \code{\link{get_Zarr_realization_auto_layout}()}
